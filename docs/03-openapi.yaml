@@ -1,0 +1,403 @@
+openapi: 3.1.0
+info:
+  title: ANONYMIRR 創作者跨平台影片查詢 API
+  version: 1.0.0
+  description: 用資料夾分類創作者，再依人查詢 YouTube 影片、Bilibili 影片、Twitch VOD 及參與帳號，並可下載影片供存檔與離線觀看。
+paths:
+  /groups:
+    get:
+      operationId: listCreatorGroups
+      summary: 瀏覽單層資料夾與未分類的創作者
+      responses:
+        '200':
+          description: 含空資料夾。每位追蹤的創作者在目錄中只出現一次。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GroupDirectory'
+              example:
+                groups:
+                  - name: 音樂
+                    creators: [{creatorId: 7, displayName: 阿澄}]
+                ungrouped: [{creatorId: 9, displayName: 小禾}]
+  /creators/{creatorId}/group:
+    put:
+      operationId: setCreatorGroup
+      summary: 設定創作者所屬資料夾
+      description: 新名稱會建立資料夾，同名（區分大小寫）沿用；null 代表未分類。移動後保留空資料夾。先驗證路徑 ID 與 body（422），再確認創作者存在（404）。
+      parameters:
+        - name: creatorId
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/PositiveId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GroupAssignment'
+            example: {groupName: 音樂}
+      responses:
+        '200':
+          description: 創作者目前的分類。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GroupAssignment'
+              example: {groupName: 音樂}
+        '404':
+          description: 找不到創作者。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+                properties:
+                  code: {const: CREATOR_NOT_FOUND}
+              example: {code: CREATOR_NOT_FOUND, message: 找不到指定創作者。}
+        '422':
+          description: 無效的路徑 ID 或分類設定。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+                properties:
+                  code: {enum: [INVALID_ID, INVALID_GROUP]}
+              example: {code: INVALID_GROUP, message: 請提供有效的資料夾名稱或 null。}
+  /creators/{creatorId}/videos:
+    get:
+      operationId: listCreatorVideos
+      summary: 依發布時間列出創作者所有已關聯帳號主發或參與的影片
+      description: videos 依發布時間降冪，同時間以影片 ID 升冪。前端與上次成功查看的 ID 比對。無作品時 videos 為空陣列；accounts 仍列出所有已關聯帳號。
+      parameters:
+        - name: creatorId
+          in: path
+          required: true
+          description: 系統內部創作者 ID。
+          schema:
+            $ref: '#/components/schemas/PositiveId'
+      responses:
+        '200':
+          description: 作品清單，每筆角色以被查的創作者為準。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreatorVideoList'
+              examples:
+                achen:
+                  summary: 阿澄四個帳號的作品，Bilibili 本輪更新失敗
+                  value:
+                    videos:
+                      - {videoId: 104, title: 週三練唱台, platform: twitch, publishedAt: '2026-06-10T10:00:00Z', role: publisher}
+                      - {videoId: 103, title: 排練花絮, platform: youtube, publishedAt: '2026-06-09T10:00:00Z', role: publisher}
+                      - {videoId: 101, title: 週末交換歌單, platform: youtube, publishedAt: '2026-06-08T10:00:00Z', role: collaborator}
+                      - {videoId: 102, title: 練習室日記, platform: bilibili, publishedAt: '2026-06-07T10:00:00Z', role: publisher}
+                    accounts:
+                      - {platform: youtube, platformUid: cheng, lastSuccessfulSyncAt: '2026-06-10T12:00:00Z'}
+                      - {platform: youtube, platformUid: cheng-alt, lastSuccessfulSyncAt: '2026-06-10T12:00:00Z'}
+                      - {platform: bilibili, platformUid: '7007', lastSuccessfulSyncAt: '2026-06-10T11:50:00Z'}
+                      - {platform: twitch, platformUid: '9007', lastSuccessfulSyncAt: '2026-06-10T12:00:00Z'}
+                empty:
+                  summary: 小禾尚無作品，帳號從未成功更新
+                  value:
+                    videos: []
+                    accounts:
+                      - {platform: youtube, platformUid: hehe, lastSuccessfulSyncAt: null}
+        '404':
+          description: 找不到創作者。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+                properties:
+                  code:
+                    const: CREATOR_NOT_FOUND
+              example: {code: CREATOR_NOT_FOUND, message: 找不到指定創作者。}
+        '422':
+          $ref: '#/components/responses/InvalidId'
+  /videos/{videoId}/participants:
+    get:
+      operationId: listVideoParticipants
+      summary: 列出影片的主投稿帳號與合作帳號
+      description: 依平台與帳號 ID 去重，保留未追蹤帳號。主投稿帳號優先，同身分依平台帳號 ID 字串升冪。
+      parameters:
+        - name: videoId
+          in: path
+          required: true
+          description: 系統內部影片 ID。
+          schema:
+            $ref: '#/components/schemas/PositiveId'
+      responses:
+        '200':
+          description: 參與名單。沒有明示主投稿者時，以收錄的來源帳號作為主投稿者。
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Participant'
+              examples:
+                collaboration:
+                  summary: 101 由未追蹤的 weekend 主投稿，阿澄兩個帳號合作
+                  value:
+                    - {platform: youtube, platformUid: weekend, creatorId: null, role: publisher}
+                    - {platform: youtube, platformUid: cheng, creatorId: 7, role: collaborator}
+                    - {platform: youtube, platformUid: cheng-alt, creatorId: 7, role: collaborator}
+                sourceOnly:
+                  summary: 102 沒有署名，以來源帳號為主投稿者
+                  value:
+                    - {platform: bilibili, platformUid: '7007', creatorId: 7, role: publisher}
+        '404':
+          description: 找不到已收錄的影片。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+                properties:
+                  code:
+                    const: VIDEO_NOT_FOUND
+              example: {code: VIDEO_NOT_FOUND, message: 找不到指定影片。}
+        '422':
+          $ref: '#/components/responses/InvalidId'
+  /videos/{videoId}/downloads:
+    post:
+      operationId: createVideoDownload
+      summary: 建立影片下載工作，供存檔與離線觀看
+      description: 不需 request body。同一支影片已有 pending、running 或 completed 的工作時回 200 與該工作；沒有或最近一次為 failed 時建立新工作並回 202。新工作依 downloadId 順序排入先進先出的佇列，一次只下載一支，上一支完成或失敗後才開始下一支。下載不改變作品清單與帳號更新時間。
+      parameters:
+        - name: videoId
+          in: path
+          required: true
+          description: 系統內部影片 ID。
+          schema:
+            $ref: '#/components/schemas/PositiveId'
+      responses:
+        '202':
+          description: 已建立新的下載工作並排入佇列。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Download'
+              example: {downloadId: 3, videoId: 103, status: pending, startedAt: null, completedAt: null, fileUrl: null, fileSize: null, failureReason: null}
+        '200':
+          description: 已有未失敗的工作，回傳該工作，不重複下載。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Download'
+              example: {downloadId: 1, videoId: 104, status: completed, startedAt: '2026-06-10T12:01:00Z', completedAt: '2026-06-10T12:03:20Z', fileUrl: /files/twitch/阿澄/104.mp4, fileSize: 734003200, failureReason: null}
+        '404':
+          description: 找不到已收錄的影片。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+                properties:
+                  code:
+                    const: VIDEO_NOT_FOUND
+              example: {code: VIDEO_NOT_FOUND, message: 找不到指定影片。}
+        '422':
+          $ref: '#/components/responses/InvalidId'
+  /downloads/{downloadId}:
+    get:
+      operationId: getDownload
+      summary: 查詢下載工作的狀態
+      parameters:
+        - name: downloadId
+          in: path
+          required: true
+          description: 下載工作 ID。
+          schema:
+            $ref: '#/components/schemas/PositiveId'
+      responses:
+        '200':
+          description: 下載工作。completed 時提供 fileUrl 與 fileSize，failed 時提供 failureReason。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Download'
+              examples:
+                completed:
+                  summary: 104 已下載完成
+                  value: {downloadId: 1, videoId: 104, status: completed, startedAt: '2026-06-10T12:01:00Z', completedAt: '2026-06-10T12:03:20Z', fileUrl: /files/twitch/阿澄/104.mp4, fileSize: 734003200, failureReason: null}
+                failed:
+                  summary: 102 下載失敗
+                  value: {downloadId: 2, videoId: 102, status: failed, startedAt: '2026-06-10T12:03:20Z', completedAt: '2026-06-10T12:04:00Z', fileUrl: null, fileSize: null, failureReason: 平台請求逾時。}
+        '404':
+          description: 找不到下載工作。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+                properties:
+                  code:
+                    const: DOWNLOAD_NOT_FOUND
+              example: {code: DOWNLOAD_NOT_FOUND, message: 找不到指定的下載工作。}
+        '422':
+          $ref: '#/components/responses/InvalidId'
+components:
+  responses:
+    InvalidId:
+      description: 路徑 ID 不是正整數。
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+            properties:
+              code:
+                const: INVALID_ID
+          example: {code: INVALID_ID, message: ID 必須是正整數。}
+  schemas:
+    GroupName:
+      type: string
+      minLength: 1
+      maxLength: 50
+      not:
+        pattern: '^\s|\s$'
+      description: 名稱區分大小寫，首尾不可有空白。
+    GroupAssignment:
+      type: object
+      required: [groupName]
+      properties:
+        groupName:
+          anyOf:
+            - $ref: '#/components/schemas/GroupName'
+            - type: 'null'
+    CreatorEntry:
+      type: object
+      required: [creatorId, displayName]
+      properties:
+        creatorId:
+          $ref: '#/components/schemas/PositiveId'
+        displayName: {type: string}
+    CreatorList:
+      type: array
+      items:
+        $ref: '#/components/schemas/CreatorEntry'
+    GroupDirectory:
+      type: object
+      required: [groups, ungrouped]
+      properties:
+        groups:
+          type: array
+          items:
+            type: object
+            required: [name, creators]
+            properties:
+              name:
+                $ref: '#/components/schemas/GroupName'
+              creators:
+                $ref: '#/components/schemas/CreatorList'
+        ungrouped:
+          $ref: '#/components/schemas/CreatorList'
+    PositiveId:
+      type: integer
+      minimum: 1
+    Platform:
+      type: string
+      enum: [youtube, bilibili, twitch]
+    ParticipationRole:
+      type: string
+      enum: [publisher, collaborator]
+      description: publisher 為主投稿者，collaborator 為共同創作者。
+    CreatorVideoList:
+      type: object
+      required: [videos, accounts]
+      properties:
+        videos:
+          type: array
+          items:
+            $ref: '#/components/schemas/VideoSummary'
+        accounts:
+          type: array
+          description: 每個已關聯帳號各一筆，包含尚未收錄影片的帳號。
+          items:
+            $ref: '#/components/schemas/AccountSync'
+    AccountSync:
+      type: object
+      required: [platform, platformUid, lastSuccessfulSyncAt]
+      properties:
+        platform:
+          $ref: '#/components/schemas/Platform'
+        platformUid:
+          type: string
+          minLength: 1
+        lastSuccessfulSyncAt:
+          type: [string, 'null']
+          format: date-time
+          description: 最後成功取得並保存該帳號影片資料的時間，無紀錄時回傳 null。
+    VideoSummary:
+      type: object
+      required: [videoId, title, platform, publishedAt, role]
+      properties:
+        videoId:
+          $ref: '#/components/schemas/PositiveId'
+        title:
+          type: string
+        platform:
+          $ref: '#/components/schemas/Platform'
+        publishedAt:
+          type: string
+          format: date-time
+        role:
+          $ref: '#/components/schemas/ParticipationRole'
+          description: 同一創作者多個帳號命中時，任一帳號為主投稿者即為 publisher。
+    Participant:
+      type: object
+      required: [platform, platformUid, creatorId, role]
+      properties:
+        platform:
+          $ref: '#/components/schemas/Platform'
+        platformUid:
+          type: string
+          minLength: 1
+          description: 平台原生帳號 ID，與 platform 合用識別帳號。
+        creatorId:
+          type: [integer, 'null']
+          minimum: 1
+          description: 已追蹤創作者的內部 ID；無對應時仍回傳此欄位，值為 null。
+        role:
+          $ref: '#/components/schemas/ParticipationRole'
+    DownloadStatus:
+      type: string
+      enum: [pending, running, completed, failed]
+      description: pending 等待中、running 下載中、completed 完成、failed 失敗。
+    Download:
+      type: object
+      required: [downloadId, videoId, status, startedAt, completedAt, fileUrl, fileSize, failureReason]
+      properties:
+        downloadId:
+          $ref: '#/components/schemas/PositiveId'
+        videoId:
+          $ref: '#/components/schemas/PositiveId'
+        status:
+          $ref: '#/components/schemas/DownloadStatus'
+        startedAt:
+          type: [string, 'null']
+          format: date-time
+          description: 開始下載的時間；pending 時為 null。
+        completedAt:
+          type: [string, 'null']
+          format: date-time
+          description: completed 或 failed 時的結束時間，其餘為 null。
+        fileUrl:
+          type: [string, 'null']
+          format: uri-reference
+          description: completed 時為伺服器提供的檔案路徑，其餘為 null。
+        fileSize:
+          type: [integer, 'null']
+          minimum: 0
+          description: completed 時的檔案大小（位元組），其餘為 null。
+        failureReason:
+          type: [string, 'null']
+          description: failed 時的原因，其餘為 null。
+    Error:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          type: string
+          enum: [CREATOR_NOT_FOUND, VIDEO_NOT_FOUND, DOWNLOAD_NOT_FOUND, INVALID_ID, INVALID_GROUP]
+        message:
+          type: string
+          minLength: 1
