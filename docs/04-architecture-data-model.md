@@ -19,7 +19,7 @@
 
 1. 前端送出 `GET /creators/7/videos`。Router 確認 ID 為正整數；不合格回 422。
 2. Repository 查 `Creator(7)` 及其平台帳號。創作者不存在時 Service 通知 Router 回 404。若存在，取來源帳號或署名帳號屬於 7、且 `item_type = video` 的已收錄影片，涵蓋 YouTube、Bilibili 及 Twitch VOD。沒有額外署名的 Twitch VOD 依來源帳號歸入創作者的清單。
-3. Repository 一併取回這些影片的來源帳號與全部署名。保留其他人的署名才能判定阿澄是否主發；在範例裡，未追蹤的 `weekend` 才是主投稿者。
+3. Repository 一併取回這些影片的來源帳號、全部署名，以及每支影片最近一筆 DownloadItem（依 `id` 取最大者）。保留其他人的署名才能判定阿澄是否主發；在範例裡，未追蹤的 `weekend` 才是主投稿者。
 4. Service 依 FR-02 判定各帳號身分，再合併為「創作者在這支片的身分」。對 `ContentItem.id` 去重，依發布時間降冪、影片 ID 升冪排序。
 5. Router 回傳 200 與 `CreatorVideoList`。其中 `videos` 是作品清單，`accounts` 包含每個關聯帳號最後成功更新的時間。前端依創作者 ID 讀取本機保存的上次查看紀錄，比對這次多出的影片 ID。只有成功開啟並顯示整份清單才更新紀錄。
 
@@ -49,7 +49,7 @@
 | WatchTarget（追蹤帳號） | `id` PK、`creator_id` FK → Creator.id（ON DELETE CASCADE）、`platform`、`external_id`、`channel_url`、`history_sync_cursor`、`content_checked_at` 可空 | 多對一連到 Creator；`(platform, external_id)` 唯一，避免把不同平台的同名 ID 混為一人。`content_checked_at` 對外映射為 `AccountSync.lastSuccessfulSyncAt`，空值表示尚無更新紀錄。 |
 | ContentItem（收錄內容） | `id` PK、`watch_target_id` 必填 FK → WatchTarget.id（ON DELETE CASCADE）、`platform`、`external_id`、`item_type`（`video`／`live`）、`title`、`published_at` | `(platform, external_id)` 唯一：同一支影片不論從幾個追蹤帳號的頻道抓到，都只收錄一筆。`platform` 與來源 WatchTarget 的平台相同。先收錄到的帳號就是來源帳號；之後從其他頻道抓到同一支影片時不新增、也不改來源。每筆內容都必須有來源追蹤帳號，其他參與者存在 ContentItemCollaborator。同一位創作者在兩個平台發布相同內容，平台不同，算兩支影片。平台刪除、下架影片或 VOD 過期時，不刪除 ContentItem。本次只選 `item_type = video` 的內容；Twitch VOD 也以 `video` 收錄，`live` 是直播當下的紀錄，不列入作品清單。內部 ID 對外成為 `videoId`；來源帳號提供平台，影片署名提供主發身分。 |
 | ContentItemCollaborator（影片署名） | `id` PK、`content_item_id` FK → ContentItem.id（ON DELETE CASCADE）、`platform`、`platform_uid`、`is_primary`、`role` | 一支影片可有多筆署名。帳號以平台和 UID 對應 WatchTarget，未追蹤時也可獨立存在。表中的 `role` 保存平台職務文字，API 的 `role` 由主投稿規則推導。 |
-| DownloadItem（下載工作） | `id` PK、`content_item_id` FK → ContentItem.id（ON DELETE CASCADE）、`type`（本次固定為 `vod`）、`status`（`pending`／`running`／`completed`／`failed`）、`triggered_by`（`manual`）、`file_path` 可空、`file_size` 可空、`started_at` 可空、`completed_at` 可空、`failure_reason` 可空 | 一支影片可有多筆下載工作，但同時最多一筆不是 `failed`（部分唯一約束）。`id` 對外成為 `downloadId`，遞增的 `id` 即佇列順序；`file_path` 對外映射為 `fileUrl`，存放路徑為 `{下載根目錄}/{platform}/{creator.display_name}/{檔名}`。`vod` 指已發布、可隨選觀看的影片，涵蓋 YouTube、Bilibili 影片與 Twitch 直播存檔，相對於直播當下的錄製（`live_recording`）。本次只有手動觸發的影片下載；直播錄製與自動下載（`auto`）不在範圍內。影片在平台下架後，下載紀錄與檔案都保留。 |
+| DownloadItem（下載工作） | `id` PK、`content_item_id` FK → ContentItem.id（ON DELETE CASCADE）、`type`（本次固定為 `vod`）、`status`（`pending`／`running`／`completed`／`failed`）、`triggered_by`（`manual`）、`file_path` 可空、`file_size` 可空、`started_at` 可空、`completed_at` 可空、`failure_reason` 可空 | 一支影片可有多筆下載工作，但同時最多一筆不是 `failed`（部分唯一約束）。`id` 對外成為 `downloadId`，遞增的 `id` 即佇列順序；`file_path` 只在伺服器內部使用，存放路徑為 `{下載根目錄}/{platform}/{creator.display_name}/{external_id}.{副檔名}`；檔名用平台影片 ID，避免重名創作者的檔案互相覆蓋。對外的 `fileUrl` 固定為 `/files/{downloadId}`，不暴露磁碟路徑，也不受創作者改名影響。`vod` 指已發布、可隨選觀看的影片，涵蓋 YouTube、Bilibili 影片與 Twitch 直播存檔，相對於直播當下的錄製（`live_recording`）。本次只有手動觸發的影片下載；直播錄製與自動下載（`auto`）不在範圍內。影片在平台下架後，下載紀錄與檔案都保留。 |
 
 查參與名單時，先將同帳號署名合併（任一筆標為主投稿者即保留此身分），補入缺少的來源帳號。全片沒有明示主投稿者時才把來源帳號標為主投稿者。查作品時再把同一創作者的多個帳號折成一筆影片。這兩個層級分別保留「誰用哪個帳號參與」及「這個人共有幾支作品」。
 
@@ -66,6 +66,6 @@
 | FR-05 | listCreatorGroups、setCreatorGroup | GroupDirectory、GroupAssignment、GroupName、Error（INVALID_GROUP） | Service 組裝含未分類成員的目錄；Repository 在交易中更新分類 | Group、Creator |
 | FR-06 | listCreatorVideos | CreatorVideoList.videos、VideoSummary.videoId | 前端比對前一次成功開啟時保存的影片 ID | ContentItem.id（基準存於前端，以 creatorId 為鍵） |
 | FR-07 | listCreatorVideos | CreatorVideoList.accounts、AccountSync | 排程逐帳號更新，Repository 讀取各帳號最後成功時間 | WatchTarget |
-| FR-08 | createVideoDownload、getDownload | Download、DownloadStatus | Service 決定沿用或新建工作，Download Worker 執行下載 | ContentItem、DownloadItem |
+| FR-08 | createVideoDownload、getDownload、listCreatorVideos | Download、DownloadStatus、VideoSummary.download（DownloadRef） | Service 決定沿用或新建工作，Download Worker 執行下載 | ContentItem、DownloadItem |
 
 例如 FR-03 對應 `GET /videos/101/participants` → `Participant.creatorId` → Repository 左連接 → `ContentItemCollaborator.platform_uid = weekend` 無對應 WatchTarget。因此仍有一筆主投稿帳號，且 `creatorId` 為 null。

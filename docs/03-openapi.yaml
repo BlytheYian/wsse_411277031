@@ -88,10 +88,10 @@ paths:
                   summary: 阿澄四個帳號的作品，Bilibili 本輪更新失敗
                   value:
                     videos:
-                      - {videoId: 104, title: 週三練唱台, platform: twitch, publishedAt: '2026-06-10T10:00:00Z', role: publisher}
-                      - {videoId: 103, title: 排練花絮, platform: youtube, publishedAt: '2026-06-09T10:00:00Z', role: publisher}
-                      - {videoId: 101, title: 週末交換歌單, platform: youtube, publishedAt: '2026-06-08T10:00:00Z', role: collaborator}
-                      - {videoId: 102, title: 練習室日記, platform: bilibili, publishedAt: '2026-06-07T10:00:00Z', role: publisher}
+                      - {videoId: 104, title: 週三練唱台, platform: twitch, publishedAt: '2026-06-10T10:00:00Z', role: publisher, download: {downloadId: 1, status: completed}}
+                      - {videoId: 103, title: 排練花絮, platform: youtube, publishedAt: '2026-06-09T10:00:00Z', role: publisher, download: null}
+                      - {videoId: 101, title: 週末交換歌單, platform: youtube, publishedAt: '2026-06-08T10:00:00Z', role: collaborator, download: null}
+                      - {videoId: 102, title: 練習室日記, platform: bilibili, publishedAt: '2026-06-07T10:00:00Z', role: publisher, download: {downloadId: 2, status: failed}}
                     accounts:
                       - {platform: youtube, platformUid: cheng, lastSuccessfulSyncAt: '2026-06-10T12:00:00Z'}
                       - {platform: youtube, platformUid: cheng-alt, lastSuccessfulSyncAt: '2026-06-10T12:00:00Z'}
@@ -163,7 +163,7 @@ paths:
     post:
       operationId: createVideoDownload
       summary: 建立影片下載工作，供存檔與離線觀看
-      description: 不需 request body。同一支影片已有 pending、running 或 completed 的工作時回 200 與該工作；沒有或最近一次為 failed 時建立新工作並回 202。新工作依 downloadId 順序排入先進先出的佇列，一次只下載一支，上一支完成或失敗後才開始下一支。下載不改變作品清單與帳號更新時間。
+      description: 不需 request body。同一支影片已有 pending、running 或 completed 的工作時回 200 與該工作；沒有或最近一次為 failed 時建立新工作並回 202。新工作依 downloadId 順序排入先進先出的佇列，一次只下載一支，上一支完成或失敗後才開始下一支。下載不改變作品清單的影片與排序、查看基準與帳號更新時間，只更新該影片的 download 摘要。
       parameters:
         - name: videoId
           in: path
@@ -193,7 +193,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Download'
-              example: {downloadId: 1, videoId: 104, status: completed, startedAt: '2026-06-10T12:01:00Z', completedAt: '2026-06-10T12:03:20Z', fileUrl: /files/twitch/阿澄/104.mp4, fileSize: 734003200, failureReason: null}
+              example: {downloadId: 1, videoId: 104, status: completed, startedAt: '2026-06-10T12:01:00Z', completedAt: '2026-06-10T12:03:20Z', fileUrl: /files/1, fileSize: 734003200, failureReason: null}
         '404':
           description: 找不到已收錄的影片。
           content:
@@ -227,7 +227,7 @@ paths:
               examples:
                 completed:
                   summary: 104 已下載完成
-                  value: {downloadId: 1, videoId: 104, status: completed, startedAt: '2026-06-10T12:01:00Z', completedAt: '2026-06-10T12:03:20Z', fileUrl: /files/twitch/阿澄/104.mp4, fileSize: 734003200, failureReason: null}
+                  value: {downloadId: 1, videoId: 104, status: completed, startedAt: '2026-06-10T12:01:00Z', completedAt: '2026-06-10T12:03:20Z', fileUrl: /files/1, fileSize: 734003200, failureReason: null}
                 failed:
                   summary: 102 下載失敗
                   value: {downloadId: 2, videoId: 102, status: failed, startedAt: '2026-06-10T12:03:20Z', completedAt: '2026-06-10T12:04:00Z', fileUrl: null, fileSize: null, failureReason: 平台請求逾時。}
@@ -336,7 +336,7 @@ components:
           description: 最後成功取得並保存該帳號影片資料的時間，無紀錄時回傳 null。
     VideoSummary:
       type: object
-      required: [videoId, title, platform, publishedAt, role]
+      required: [videoId, title, platform, publishedAt, role, download]
       properties:
         videoId:
           $ref: '#/components/schemas/PositiveId'
@@ -350,6 +350,19 @@ components:
         role:
           $ref: '#/components/schemas/ParticipationRole'
           description: 同一創作者多個帳號命中時，任一帳號為主投稿者即為 publisher。
+        download:
+          description: 這支影片最近一筆下載工作的摘要；從未下載時為 null。
+          anyOf:
+            - $ref: '#/components/schemas/DownloadRef'
+            - type: 'null'
+    DownloadRef:
+      type: object
+      required: [downloadId, status]
+      properties:
+        downloadId:
+          $ref: '#/components/schemas/PositiveId'
+        status:
+          $ref: '#/components/schemas/DownloadStatus'
     Participant:
       type: object
       required: [platform, platformUid, creatorId, role]
@@ -391,7 +404,7 @@ components:
         fileUrl:
           type: [string, 'null']
           format: uri-reference
-          description: completed 時為伺服器提供的檔案路徑，其餘為 null。
+          description: completed 時為 /files/{downloadId}，由伺服器回傳檔案，不暴露磁碟路徑；其餘為 null。
         fileSize:
           type: [integer, 'null']
           minimum: 0

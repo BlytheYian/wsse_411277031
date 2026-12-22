@@ -6,7 +6,7 @@
 |---|---|---|---|---|---|
 | listCreatorGroups | `GET /groups` | 資料夾、各資料夾的創作者，以及未分類名單 | 200 | — | FR-05 |
 | setCreatorGroup | `PUT /creators/{creatorId}/group` | 指定一位創作者的資料夾，或移回未分類 | 200 | 404、422 | FR-04、FR-05 |
-| listCreatorVideos | `GET /creators/{creatorId}/videos` | 作品清單、主發或合作身分、各帳號最後成功更新時間 | 200 | 404、422 | FR-01、FR-02、FR-04、FR-06、FR-07 |
+| listCreatorVideos | `GET /creators/{creatorId}/videos` | 作品清單、主發或合作身分、下載摘要、各帳號最後成功更新時間 | 200 | 404、422 | FR-01、FR-02、FR-04、FR-06、FR-07、FR-08 |
 | listVideoParticipants | `GET /videos/{videoId}/participants` | 一支影片的參與帳號及主投稿身分 | 200 | 404、422 | FR-02、FR-03、FR-04 |
 | createVideoDownload | `POST /videos/{videoId}/downloads` | 為一支影片建立下載工作，或取回既有的工作 | 202、200 | 404、422 | FR-04、FR-08 |
 | getDownload | `GET /downloads/{downloadId}` | 一個下載工作的狀態、檔案連結或失敗原因 | 200 | 404、422 | FR-04、FR-08 |
@@ -23,15 +23,15 @@
 
 ## 一次查看主帳、小號與平台限定投稿
 
-以 `GET /creators/7/videos` 查阿澄的作品。每筆摘要中的 `role` 專指「被查的創作者」在該片的身分；`videoId` 供前端查參與名單。`publishedAt` 以含時區的 RFC 3339 時間表示。
+以 `GET /creators/7/videos` 查阿澄的作品。每筆摘要中的 `role` 專指「被查的創作者」在該片的身分；`videoId` 供前端查參與名單。`publishedAt` 以含時區的 RFC 3339 時間表示。`download` 是這支影片最近一筆下載工作的摘要（`downloadId` 與 `status`），從未下載時為 `null`。影片下架或過期後，前端可依此找到存檔，不必再送 POST。
 
 ```json
 {
   "videos": [
-    {"videoId":104,"title":"週三練唱台","platform":"twitch","publishedAt":"2026-06-10T10:00:00Z","role":"publisher"},
-    {"videoId":103,"title":"排練花絮","platform":"youtube","publishedAt":"2026-06-09T10:00:00Z","role":"publisher"},
-    {"videoId":101,"title":"週末交換歌單","platform":"youtube","publishedAt":"2026-06-08T10:00:00Z","role":"collaborator"},
-    {"videoId":102,"title":"練習室日記","platform":"bilibili","publishedAt":"2026-06-07T10:00:00Z","role":"publisher"}
+    {"videoId":104,"title":"週三練唱台","platform":"twitch","publishedAt":"2026-06-10T10:00:00Z","role":"publisher","download":{"downloadId":1,"status":"completed"}},
+    {"videoId":103,"title":"排練花絮","platform":"youtube","publishedAt":"2026-06-09T10:00:00Z","role":"publisher","download":null},
+    {"videoId":101,"title":"週末交換歌單","platform":"youtube","publishedAt":"2026-06-08T10:00:00Z","role":"collaborator","download":null},
+    {"videoId":102,"title":"練習室日記","platform":"bilibili","publishedAt":"2026-06-07T10:00:00Z","role":"publisher","download":{"downloadId":2,"status":"failed"}}
   ],
   "accounts": [
     {"platform":"youtube","platformUid":"cheng","lastSuccessfulSyncAt":"2026-06-10T12:00:00Z"},
@@ -79,10 +79,10 @@
 前端以 `GET /downloads/{downloadId}` 輪詢狀態。完成時回傳檔案連結與大小，例如查工作 1：
 
 ```json
-{"downloadId":1,"videoId":104,"status":"completed","startedAt":"2026-06-10T12:01:00Z","completedAt":"2026-06-10T12:03:20Z","fileUrl":"/files/twitch/阿澄/104.mp4","fileSize":734003200,"failureReason":null}
+{"downloadId":1,"videoId":104,"status":"completed","startedAt":"2026-06-10T12:01:00Z","completedAt":"2026-06-10T12:03:20Z","fileUrl":"/files/1","fileSize":734003200,"failureReason":null}
 ```
 
-`fileUrl` 指向伺服器提供的靜態檔案，不屬於本契約的 JSON 操作。失敗時 `status` 為 `failed`，`failureReason` 說明原因。下載不會改變作品清單、查看基準與帳號更新時間。平台刪除、下架影片或 VOD 過期時，已收錄的影片與下載紀錄都保留，存檔照常可取得。
+`fileUrl` 固定為 `/files/{downloadId}`，由伺服器依工作找到檔案後回傳，不暴露磁碟上的存放路徑，也不受創作者改名或重名影響。取得檔案本身不屬於本契約的 JSON 操作。失敗時 `status` 為 `failed`，`failureReason` 說明原因。下載不會改變作品清單的影片與排序、查看基準與帳號更新時間，只更新該影片的 `download` 摘要。平台刪除、下架影片或 VOD 過期時，已收錄的影片與下載紀錄都保留，存檔照常可取得。
 
 ## 錯誤回應
 
