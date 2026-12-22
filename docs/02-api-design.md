@@ -42,7 +42,7 @@
 }
 ```
 
-同一支收錄影片以內部 ID 合併，多個帳號命中仍只回一筆。排序先比發布時間（新到舊），時間相同再比影片 ID（小到大）。已存在的創作者沒有作品時回 200，`videos` 為空陣列，`accounts` 仍包含已關聯帳號；從未同步成功的帳號回 `lastSuccessfulSyncAt: null`，前端顯示「尚無更新紀錄」。例如 `GET /creators/9/videos` 回傳：
+同一支影片以「平台＋平台影片 ID」識別，收錄時即去重，每支影片只有一個 `videoId`；多個帳號命中仍只回一筆。作品清單一次回傳全部影片，不分頁，讓前端能以完整的 ID 集合比對「本次新增」。排序先比發布時間（新到舊），時間相同再比影片 ID（小到大）。已存在的創作者沒有作品時回 200，`videos` 為空陣列，`accounts` 仍包含已關聯帳號；從未同步成功的帳號回 `lastSuccessfulSyncAt: null`，前端顯示「尚無更新紀錄」。例如 `GET /creators/9/videos` 回傳：
 
 ```json
 {"videos":[],"accounts":[{"platform":"youtube","platformUid":"hehe","lastSuccessfulSyncAt":null}]}
@@ -68,13 +68,13 @@
 
 ## 下載影片存檔與離線觀看
 
-線上觀看仍使用各平台的內嵌播放器；下載只用於存檔與離線觀看。下載需要數十秒到數分鐘，因此 `POST /videos/103/downloads` 不等檔案完成，而是建立一個下載工作：
+線上觀看仍使用各平台的內嵌播放器；下載只用於存檔與離線觀看，以免 Twitch 直播存檔過期，或 YouTube、Bilibili 影片下架後就看不到。三個平台已收錄的影片都可以下載。下載需要數十秒到數分鐘，因此 `POST /videos/103/downloads` 不等檔案完成，而是建立一個下載工作：
 
 ```json
 {"downloadId":3,"videoId":103,"status":"pending","startedAt":null,"completedAt":null,"fileUrl":null,"fileSize":null,"failureReason":null}
 ```
 
-新建工作回 202，並排入下載佇列。佇列依建立順序（`downloadId` 遞增）先進先出，一次只下載一支，上一支完成或失敗後才接著下一支，因此排在後面的工作會維持 `pending`。同一支影片已有 `pending`、`running` 或 `completed` 的工作時，回 200 與該工作，不重複下載；只有最近一次是 `failed` 時才建立新工作。下載是在伺服器建立資源，不是讀取，因此使用 POST；下載資源以 `downloads` 集合表示。
+新建工作回 202，並以 `Location: /downloads/3` header 指出查詢進度的位置，再排入下載佇列。佇列依建立順序（`downloadId` 遞增）先進先出，一次只下載一支，上一支完成或失敗後才接著下一支，因此排在後面的工作會維持 `pending`。同一支影片已有 `pending`、`running` 或 `completed` 的工作時，回 200 與該工作，不重複下載；只有最近一次是 `failed` 時才建立新工作。下載是在伺服器建立資源，不是讀取，因此使用 POST；下載資源以 `downloads` 集合表示。
 
 前端以 `GET /downloads/{downloadId}` 輪詢狀態。完成時回傳檔案連結與大小，例如查工作 1：
 
@@ -82,7 +82,7 @@
 {"downloadId":1,"videoId":104,"status":"completed","startedAt":"2026-06-10T12:01:00Z","completedAt":"2026-06-10T12:03:20Z","fileUrl":"/files/twitch/阿澄/104.mp4","fileSize":734003200,"failureReason":null}
 ```
 
-`fileUrl` 指向伺服器提供的靜態檔案，不屬於本契約的 JSON 操作。失敗時 `status` 為 `failed`，`failureReason` 說明原因。下載不會改變作品清單、查看基準與帳號更新時間。
+`fileUrl` 指向伺服器提供的靜態檔案，不屬於本契約的 JSON 操作。失敗時 `status` 為 `failed`，`failureReason` 說明原因。下載不會改變作品清單、查看基準與帳號更新時間。平台刪除、下架影片或 VOD 過期時，已收錄的影片與下載紀錄都保留，存檔照常可取得。
 
 ## 錯誤回應
 
